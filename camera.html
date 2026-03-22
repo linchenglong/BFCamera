@@ -1,0 +1,1030 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>BF Camera</title>
+    <style>
+        :root {
+            --bg-deep: #020203;
+            --bg-base: #050508;
+            --surface: rgba(255,255,255,0.05);
+            --surface-high: rgba(255,255,255,0.09);
+            --border: rgba(255,255,255,0.08);
+            --border-bright: rgba(255,255,255,0.15);
+            --fg: #EDEDEF;
+            --fg-muted: #8A8F98;
+            --accent: #A855F7;
+            --accent-2: #6366F1;
+            --accent-glow: rgba(168,85,247,0.25);
+            --accent-glow-2: rgba(99,102,241,0.15);
+            --radius: 16px;
+            --radius-sm: 10px;
+            --easing: cubic-bezier(0.16,1,0.3,1);
+        }
+
+        * { margin: 0; padding: 0; box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif;
+            background: var(--bg-deep);
+            min-height: 100vh;
+            overflow: hidden;
+            position: relative;
+            color: var(--fg);
+        }
+
+        /* ─── 相机容器 ─── */
+        .camera-container {
+            position: fixed;
+            inset: 0;
+            z-index: 1;
+            background: #000;
+        }
+
+        #video {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+        }
+
+        #frozenCanvas {
+            position: absolute;
+            inset: 0;
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            display: none;
+        }
+
+        /* ─── 姿势叠加层 ─── */
+        #poseOverlay {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            max-width: 100%;
+            max-height: 100%;
+            width: auto;
+            height: auto;
+            object-fit: contain;
+            display: none;
+            z-index: 10;
+            pointer-events: none;
+            opacity: 0.92;
+            mix-blend-mode: screen;
+            animation: overlayIn 0.5s var(--easing) both;
+        }
+
+        @keyframes overlayIn {
+            from { opacity: 0; transform: translate(-50%,-50%) scale(0.96); }
+            to   { opacity: 0.92; transform: translate(-50%,-50%) scale(1); }
+        }
+
+        /* ─── 顶部渐变 ─── */
+        .top-gradient {
+            position: fixed;
+            top: 0; left: 0; right: 0;
+            height: 120px;
+            background: linear-gradient(to bottom, rgba(2,2,3,0.7) 0%, transparent 100%);
+            z-index: 20;
+            pointer-events: none;
+        }
+
+        /* ─── 底部渐变 ─── */
+        .bottom-gradient {
+            position: fixed;
+            bottom: 0; left: 0; right: 0;
+            height: 200px;
+            background: linear-gradient(to top, rgba(2,2,3,0.85) 0%, transparent 100%);
+            z-index: 20;
+            pointer-events: none;
+        }
+
+        /* ─── 返回按钮 ─── */
+        .back-btn {
+            position: fixed;
+            top: max(20px, env(safe-area-inset-top, 20px));
+            left: 20px;
+            z-index: 30;
+            width: 44px;
+            height: 44px;
+            background: var(--surface-high);
+            backdrop-filter: blur(20px);
+            -webkit-backdrop-filter: blur(20px);
+            border: 1px solid var(--border-bright);
+            border-radius: 50%;
+            color: var(--fg);
+            font-size: 18px;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            transition: all 0.2s var(--easing);
+        }
+        .back-btn:active { transform: scale(0.92); background: var(--surface); }
+
+        /* ─── 控制栏 ─── */
+        .controls {
+            position: fixed;
+            bottom: 0;
+            left: 0; right: 0;
+            padding: 20px 24px max(28px, env(safe-area-inset-bottom, 28px));
+            z-index: 25;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            gap: 16px;
+        }
+
+        /* 快门按钮 */
+        .btn-shutter {
+            width: 72px;
+            height: 72px;
+            border-radius: 50%;
+            background: #fff;
+            border: none;
+            cursor: pointer;
+            position: relative;
+            box-shadow: 0 0 0 3px rgba(255,255,255,0.2), 0 8px 32px rgba(0,0,0,0.4);
+            transition: all 0.15s var(--easing);
+            flex-shrink: 0;
+        }
+        .btn-shutter::after {
+            content: '';
+            position: absolute;
+            inset: 5px;
+            border-radius: 50%;
+            border: 2.5px solid rgba(0,0,0,0.15);
+        }
+        .btn-shutter:active { transform: scale(0.93); }
+
+        /* 功能按钮（圆形小按钮）*/
+        .btn-action {
+            width: 52px;
+            height: 52px;
+            border-radius: 50%;
+            background: var(--surface-high);
+            backdrop-filter: blur(20px);
+            -webkit-backdrop-filter: blur(20px);
+            border: 1px solid var(--border-bright);
+            color: var(--fg);
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            transition: all 0.2s var(--easing);
+            font-size: 20px;
+        }
+        .btn-action:active { transform: scale(0.92); }
+
+        /* 获取姿势按钮（胶囊形）*/
+        .btn-pose {
+            height: 52px;
+            padding: 0 20px;
+            border-radius: 100px;
+            background: linear-gradient(135deg, var(--accent) 0%, var(--accent-2) 100%);
+            border: none;
+            color: #fff;
+            font-size: 14px;
+            font-weight: 600;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            box-shadow: 0 4px 24px var(--accent-glow);
+            transition: all 0.2s var(--easing);
+            white-space: nowrap;
+            letter-spacing: 0.01em;
+        }
+        .btn-pose:active { transform: scale(0.95); box-shadow: 0 2px 12px var(--accent-glow); }
+        .btn-pose svg { width: 16px; height: 16px; }
+
+        /* 换一批按钮 */
+        .btn-more {
+            height: 36px;
+            padding: 0 14px;
+            border-radius: 100px;
+            background: var(--surface-high);
+            backdrop-filter: blur(20px);
+            -webkit-backdrop-filter: blur(20px);
+            border: 1px solid var(--border-bright);
+            color: var(--fg);
+            font-size: 12px;
+            font-weight: 500;
+            cursor: pointer;
+            transition: all 0.2s var(--easing);
+            white-space: nowrap;
+        }
+        .btn-more:active { transform: scale(0.95); }
+
+        /* ─── 姿势指示器 ─── */
+        .pose-indicator {
+            position: fixed;
+            bottom: calc(max(28px, env(safe-area-inset-bottom, 28px)) + 100px);
+            left: 50%;
+            transform: translateX(-50%);
+            display: none;
+            align-items: center;
+            gap: 10px;
+            z-index: 25;
+            background: var(--surface-high);
+            backdrop-filter: blur(20px);
+            -webkit-backdrop-filter: blur(20px);
+            padding: 8px 14px;
+            border-radius: 100px;
+            border: 1px solid var(--border);
+        }
+        .pose-indicator.active { display: flex; }
+
+        .pose-dot {
+            width: 6px; height: 6px;
+            border-radius: 50%;
+            background: rgba(255,255,255,0.25);
+            transition: all 0.25s var(--easing);
+            cursor: pointer;
+        }
+        .pose-dot.active {
+            background: var(--accent);
+            width: 18px;
+            border-radius: 3px;
+            box-shadow: 0 0 8px var(--accent-glow);
+        }
+
+        .pose-nav {
+            display: none;
+            gap: 6px;
+            margin-left: 4px;
+        }
+        .pose-nav.visible { display: flex; }
+
+        .pose-nav-btn {
+            width: 28px; height: 28px;
+            border-radius: 50%;
+            background: transparent;
+            border: 1px solid var(--border-bright);
+            color: var(--fg);
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 10px;
+            transition: all 0.2s var(--easing);
+        }
+        .pose-nav-btn:hover:not(:disabled) { background: var(--surface-high); }
+        .pose-nav-btn:disabled { opacity: 0.25; cursor: not-allowed; }
+
+        /* ─── AI 扫描动画（等待时叠在画面上）─── */
+        .ai-scan-overlay {
+            position: fixed;
+            inset: 0;
+            z-index: 40;
+            pointer-events: none;
+            display: none;
+        }
+        .ai-scan-overlay.active { display: block; }
+
+        /* 扫描线 */
+        .scan-line {
+            position: absolute;
+            left: 0; right: 0;
+            height: 2px;
+            background: linear-gradient(90deg, transparent 0%, var(--accent) 30%, rgba(168,85,247,0.8) 50%, var(--accent) 70%, transparent 100%);
+            box-shadow: 0 0 16px var(--accent-glow), 0 0 40px var(--accent-glow-2);
+            animation: scanLine 2.8s cubic-bezier(0.4,0,0.6,1) infinite;
+            opacity: 0;
+        }
+        @keyframes scanLine {
+            0%   { top: 5%; opacity: 0; }
+            5%   { opacity: 1; }
+            50%  { top: 95%; opacity: 1; }
+            95%  { opacity: 1; }
+            100% { top: 95%; opacity: 0; }
+        }
+
+        /* 四角取景框 */
+        .scan-corners {
+            position: absolute;
+            inset: 15%;
+            animation: cornerPulse 2s ease-in-out infinite;
+        }
+        .scan-corners::before, .scan-corners::after,
+        .scan-corners .c3, .scan-corners .c4 {
+            content: '';
+            position: absolute;
+            width: 28px; height: 28px;
+            border-color: var(--accent);
+            border-style: solid;
+            opacity: 0.7;
+        }
+        .scan-corners::before { top: 0; left: 0; border-width: 2px 0 0 2px; border-radius: 3px 0 0 0; }
+        .scan-corners::after  { top: 0; right: 0; border-width: 2px 2px 0 0; border-radius: 0 3px 0 0; }
+        .scan-corners .c3     { bottom: 0; left: 0; border-width: 0 0 2px 2px; border-radius: 0 0 0 3px; }
+        .scan-corners .c4     { bottom: 0; right: 0; border-width: 0 2px 2px 0; border-radius: 0 0 3px 0; }
+        @keyframes cornerPulse {
+            0%, 100% { opacity: 0.6; }
+            50% { opacity: 1; }
+        }
+
+        /* ─── 加载面板（底部浮动卡片）─── */
+        .loading-panel {
+            position: fixed;
+            bottom: max(28px, env(safe-area-inset-bottom, 28px));
+            left: 16px; right: 16px;
+            background: rgba(10,10,15,0.92);
+            backdrop-filter: blur(30px);
+            -webkit-backdrop-filter: blur(30px);
+            border: 1px solid var(--border-bright);
+            border-radius: var(--radius);
+            padding: 20px;
+            z-index: 80;
+            display: none;
+            box-shadow: 0 -4px 40px rgba(0,0,0,0.5), 0 0 0 0.5px rgba(168,85,247,0.2);
+            transform: translateY(120%);
+            transition: transform 0.45s var(--easing);
+        }
+        .loading-panel.active {
+            display: block;
+            transform: translateY(0);
+        }
+        .loading-panel.animate-in {
+            animation: panelSlideIn 0.45s var(--easing) both;
+        }
+        @keyframes panelSlideIn {
+            from { transform: translateY(120%); opacity: 0; }
+            to   { transform: translateY(0); opacity: 1; }
+        }
+
+        .loading-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            margin-bottom: 14px;
+        }
+
+        .loading-title {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+
+        /* AI 呼吸光点 */
+        .ai-dot {
+            width: 10px; height: 10px;
+            border-radius: 50%;
+            background: var(--accent);
+            box-shadow: 0 0 12px var(--accent-glow);
+            animation: aiPulse 1.4s ease-in-out infinite;
+        }
+        @keyframes aiPulse {
+            0%, 100% { transform: scale(1); opacity: 1; }
+            50% { transform: scale(1.4); opacity: 0.6; }
+        }
+
+        .loading-title-text {
+            font-size: 15px;
+            font-weight: 600;
+            color: var(--fg);
+        }
+
+        .loading-timer {
+            font-size: 13px;
+            color: var(--fg-muted);
+            font-variant-numeric: tabular-nums;
+            font-feature-settings: "tnum";
+        }
+
+        /* 进度条 */
+        .progress-track {
+            height: 3px;
+            background: rgba(255,255,255,0.08);
+            border-radius: 100px;
+            overflow: hidden;
+            margin-bottom: 12px;
+        }
+        .progress-fill {
+            height: 100%;
+            border-radius: 100px;
+            background: linear-gradient(90deg, var(--accent-2), var(--accent));
+            box-shadow: 0 0 8px var(--accent-glow);
+            width: 0%;
+            transition: width 1s linear;
+        }
+
+        /* 步骤状态 */
+        .loading-step {
+            font-size: 13px;
+            color: var(--fg-muted);
+            text-align: center;
+            margin-bottom: 14px;
+            min-height: 18px;
+            transition: opacity 0.3s ease;
+        }
+
+        /* 取消按钮 */
+        .loading-cancel {
+            width: 100%;
+            height: 44px;
+            background: var(--surface);
+            border: 1px solid var(--border);
+            border-radius: var(--radius-sm);
+            color: var(--fg-muted);
+            font-size: 14px;
+            cursor: pointer;
+            transition: all 0.2s var(--easing);
+        }
+        .loading-cancel:active { background: var(--surface-high); color: var(--fg); }
+
+        /* ─── 按钮组 ─── */
+        .btn-group { display: flex; align-items: center; gap: 16px; }
+        .btn-group.hidden { display: none; }
+
+        /* ─── 结果页 ─── */
+        .result-page {
+            position: fixed;
+            inset: 0;
+            background: var(--bg-deep);
+            display: none;
+            flex-direction: column;
+            z-index: 90;
+        }
+        .result-page.active { display: flex; }
+
+        .result-header {
+            padding: max(16px, env(safe-area-inset-top, 16px)) 20px 12px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            background: var(--bg-deep);
+        }
+
+        .result-image {
+            flex: 1;
+            width: 100%;
+            object-fit: contain;
+            background: #000;
+        }
+
+        .result-footer {
+            padding: 16px 20px max(28px, env(safe-area-inset-bottom, 28px));
+            display: flex;
+            gap: 12px;
+            background: var(--bg-deep);
+        }
+
+        .result-btn {
+            flex: 1;
+            height: 52px;
+            border-radius: var(--radius-sm);
+            font-size: 15px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: all 0.2s var(--easing);
+            border: none;
+        }
+        .result-btn:active { transform: scale(0.97); }
+        .result-btn.secondary {
+            background: var(--surface-high);
+            border: 1px solid var(--border-bright);
+            color: var(--fg);
+        }
+        .result-btn.primary {
+            background: linear-gradient(135deg, var(--accent) 0%, var(--accent-2) 100%);
+            color: #fff;
+            box-shadow: 0 4px 20px var(--accent-glow);
+        }
+
+        /* ─── Toast ─── */
+        .toast {
+            position: fixed;
+            top: max(80px, calc(env(safe-area-inset-top, 0px) + 70px));
+            left: 50%;
+            transform: translateX(-50%) translateY(-10px);
+            background: rgba(20,20,28,0.95);
+            backdrop-filter: blur(20px);
+            border: 1px solid var(--border-bright);
+            color: var(--fg);
+            padding: 10px 20px;
+            border-radius: 100px;
+            font-size: 13px;
+            z-index: 200;
+            display: none;
+            white-space: nowrap;
+            box-shadow: 0 4px 20px rgba(0,0,0,0.3);
+        }
+        .toast.active {
+            display: block;
+            animation: toastIn 0.3s var(--easing) both;
+        }
+        @keyframes toastIn {
+            from { opacity: 0; transform: translateX(-50%) translateY(-6px); }
+            to   { opacity: 1; transform: translateX(-50%) translateY(0); }
+        }
+
+        /* ─── 姿势标签 ─── */
+        .pose-label {
+            position: fixed;
+            top: max(20px, env(safe-area-inset-top, 20px));
+            left: 50%;
+            transform: translateX(-50%);
+            background: var(--surface-high);
+            backdrop-filter: blur(20px);
+            -webkit-backdrop-filter: blur(20px);
+            border: 1px solid var(--border-bright);
+            border-radius: 100px;
+            padding: 7px 16px;
+            font-size: 13px;
+            font-weight: 500;
+            color: var(--fg);
+            z-index: 30;
+            display: none;
+            gap: 6px;
+            align-items: center;
+            white-space: nowrap;
+        }
+        .pose-label.active { display: flex; }
+        .pose-label-dot {
+            width: 6px; height: 6px;
+            border-radius: 50%;
+            background: var(--accent);
+            box-shadow: 0 0 8px var(--accent-glow);
+            animation: aiPulse 2s ease-in-out infinite;
+        }
+    </style>
+</head>
+<body>
+    <!-- 相机画面 -->
+    <div class="camera-container">
+        <video id="video" autoplay playsinline></video>
+        <canvas id="frozenCanvas"></canvas>
+        <img id="poseOverlay" alt="">
+    </div>
+
+    <!-- 顶部/底部渐变遮罩 -->
+    <div class="top-gradient"></div>
+    <div class="bottom-gradient"></div>
+
+    <!-- 返回按钮 -->
+    <button class="back-btn" onclick="goHome()" aria-label="返回首页">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="15 18 9 12 15 6"/>
+        </svg>
+    </button>
+
+    <!-- 姿势模式标签 -->
+    <div class="pose-label" id="poseLabel">
+        <span class="pose-label-dot"></span>
+        <span id="poseLabelText">AI 姿势叠加中</span>
+    </div>
+
+    <!-- AI 扫描动画遮罩 -->
+    <div class="ai-scan-overlay" id="aiScanOverlay">
+        <div class="scan-line"></div>
+        <div class="scan-corners">
+            <div class="c3"></div>
+            <div class="c4"></div>
+        </div>
+    </div>
+
+    <!-- 姿势指示器 -->
+    <div class="pose-indicator" id="poseIndicator">
+        <div class="pose-dot active" data-index="0"></div>
+        <div class="pose-nav" id="poseNav">
+            <button class="pose-nav-btn prev-btn" onclick="prevPose()" disabled aria-label="上一个姿势">
+                <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="15 18 9 12 15 6"/></svg>
+            </button>
+            <button class="pose-nav-btn next-btn" onclick="nextPose()" disabled aria-label="下一个姿势">
+                <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"/></svg>
+            </button>
+        </div>
+        <button class="btn-more" onclick="generateMorePoses()">换一批</button>
+    </div>
+
+    <!-- 控制栏 -->
+    <div class="controls">
+        <!-- 正常模式 -->
+        <div class="btn-group" id="normalButtons">
+            <button class="btn-pose" onclick="getPoseSuggestion()" aria-label="获取姿势建议">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M12 2a4 4 0 0 1 4 4c0 1.5-.8 2.8-2 3.5V12l3 3-1.5 1.5L14 15v6h-4v-6l-1.5 1.5L7 15l3-3V9.5A4 4 0 0 1 8 6a4 4 0 0 1 4-4z"/>
+                </svg>
+                获取姿势
+            </button>
+            <button class="btn-shutter" onclick="takePhoto()" aria-label="拍照"></button>
+        </div>
+
+        <!-- 姿势模式 -->
+        <div class="btn-group hidden" id="poseButtons">
+            <button class="btn-action" onclick="unfreezeVideo()" aria-label="退出姿势模式">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                    <path d="M18 6L6 18M6 6l12 12"/>
+                </svg>
+            </button>
+            <button class="btn-shutter" onclick="takePhoto()" aria-label="拍照"></button>
+            <button class="btn-action" onclick="getPoseSuggestion()" aria-label="重新生成">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                    <polyline points="23 4 23 10 17 10"/>
+                    <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>
+                </svg>
+            </button>
+        </div>
+    </div>
+
+    <!-- 加载面板 -->
+    <div class="loading-panel" id="loadingPanel">
+        <div class="loading-header">
+            <div class="loading-title">
+                <div class="ai-dot"></div>
+                <span class="loading-title-text">AI 分析中</span>
+            </div>
+            <span class="loading-timer" id="loadingTimer">0s</span>
+        </div>
+        <div class="progress-track">
+            <div class="progress-fill" id="progressFill"></div>
+        </div>
+        <div class="loading-step" id="loadingStep">正在分析场景构图...</div>
+        <button class="loading-cancel" onclick="cancelLoading()">取消</button>
+    </div>
+
+    <!-- 结果页 -->
+    <div class="result-page" id="resultPage">
+        <div class="result-header">
+            <button class="btn-action" style="width:40px;height:40px" onclick="retakePhoto()" aria-label="重拍">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><polyline points="15 18 9 12 15 6"/></svg>
+            </button>
+            <span style="font-size:15px;font-weight:600;color:var(--fg)">照片预览</span>
+            <div style="width:40px"></div>
+        </div>
+        <img class="result-image" id="resultImage" alt="拍摄结果">
+        <div class="result-footer">
+            <button class="result-btn secondary" onclick="retakePhoto()">重拍</button>
+            <button class="result-btn primary" onclick="savePhoto()">保存相册</button>
+        </div>
+    </div>
+
+    <!-- Toast -->
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+    <script>
+        // ─── 状态 ───
+        let stream = null;
+        let frozenImageData = null;
+        let poseImages = [];
+        let currentPoseIndex = 0;
+        let currentController = null;
+        let poseMode = false;
+
+        // 等待计时
+        let timerInterval = null;
+        let progressInterval = null;
+        let elapsedSeconds = 0;
+        let currentProgress = 0;
+
+        // 等待步骤文案（每隔一段时间切换）
+        const STEPS = [
+            '正在分析场景构图...',
+            '理解光线与空间关系...',
+            '计算最佳人物站位...',
+            '生成专属姿势轮廓...',
+            '精细化线条细节...',
+            '即将完成，稍等片刻...',
+        ];
+
+        // ─── 初始化相机 ───
+        async function initCamera() {
+            try {
+                stream = await navigator.mediaDevices.getUserMedia({
+                    video: {
+                        facingMode: 'environment',
+                        width: { ideal: 1920 },
+                        height: { ideal: 1080 }
+                    }
+                });
+                document.getElementById('video').srcObject = stream;
+            } catch (err) {
+                console.error('相机初始化失败:', err);
+                showToast('无法访问相机，请检查权限');
+            }
+        }
+
+        // ─── 开始等待动画 ───
+        function startLoadingAnim() {
+            elapsedSeconds = 0;
+            currentProgress = 0;
+
+            // 显示面板
+            const panel = document.getElementById('loadingPanel');
+            panel.style.display = 'block';
+            // 触发动画
+            requestAnimationFrame(() => {
+                panel.classList.add('active', 'animate-in');
+            });
+
+            // AI 扫描线
+            document.getElementById('aiScanOverlay').classList.add('active');
+
+            // 重置进度
+            document.getElementById('progressFill').style.width = '0%';
+            document.getElementById('progressFill').style.transition = 'none';
+            document.getElementById('loadingStep').textContent = STEPS[0];
+            document.getElementById('loadingTimer').textContent = '0s';
+
+            // 计时器
+            timerInterval = setInterval(() => {
+                elapsedSeconds++;
+                document.getElementById('loadingTimer').textContent = elapsedSeconds + 's';
+
+                // 每隔约 8s 切换步骤文案
+                const stepIdx = Math.min(Math.floor(elapsedSeconds / 8), STEPS.length - 1);
+                document.getElementById('loadingStep').textContent = STEPS[stepIdx];
+            }, 1000);
+
+            // 进度条：0→80% 在约 48s 内缓慢推进（留最后 20% 给完成后刷满）
+            setTimeout(() => {
+                document.getElementById('progressFill').style.transition = 'width 48s linear';
+                document.getElementById('progressFill').style.width = '80%';
+            }, 100);
+        }
+
+        // ─── 完成等待动画 ───
+        function finishLoadingAnim() {
+            clearInterval(timerInterval);
+            clearInterval(progressInterval);
+
+            // 进度条快速刷满
+            const fill = document.getElementById('progressFill');
+            fill.style.transition = 'width 0.4s var(--easing)';
+            fill.style.width = '100%';
+
+            // 短暂停留后隐藏
+            setTimeout(hideLoadingPanel, 500);
+        }
+
+        // ─── 隐藏加载面板 ───
+        function hideLoadingPanel() {
+            clearInterval(timerInterval);
+            clearInterval(progressInterval);
+
+            const panel = document.getElementById('loadingPanel');
+            panel.style.transition = 'transform 0.35s var(--easing), opacity 0.35s ease';
+            panel.style.transform = 'translateY(120%)';
+            panel.style.opacity = '0';
+
+            setTimeout(() => {
+                panel.classList.remove('active', 'animate-in');
+                panel.style.display = 'none';
+                panel.style.transform = '';
+                panel.style.opacity = '';
+                panel.style.transition = '';
+            }, 350);
+
+            document.getElementById('aiScanOverlay').classList.remove('active');
+        }
+
+        // ─── 获取姿势建议 ───
+        async function getPoseSuggestion() {
+            const video = document.getElementById('video');
+            const tmpCanvas = document.createElement('canvas');
+            tmpCanvas.width = video.videoWidth || 1280;
+            tmpCanvas.height = video.videoHeight || 720;
+            tmpCanvas.getContext('2d').drawImage(video, 0, 0);
+            frozenImageData = tmpCanvas.toDataURL('image/jpeg', 0.8);
+
+            poseImages = [];
+            currentPoseIndex = 0;
+
+            await generateSinglePose();
+        }
+
+        // ─── 生成单张姿势图 ───
+        async function generateSinglePose() {
+            startLoadingAnim();
+
+            try {
+                currentController = new AbortController();
+
+                const response = await fetch('/api/generate-pose', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ image: frozenImageData }),
+                    signal: currentController.signal
+                });
+
+                if (!response.ok) throw new Error('生成失败');
+
+                const data = await response.json();
+
+                if (data.poseImage) {
+                    finishLoadingAnim();
+                    poseImages.push(data.poseImage);
+
+                    // 短暂延迟后显示，配合进度刷满动画
+                    setTimeout(() => {
+                        showPose(0);
+                        poseMode = true;
+                        document.getElementById('normalButtons').classList.add('hidden');
+                        document.getElementById('poseButtons').classList.remove('hidden');
+                        document.getElementById('poseIndicator').classList.add('active');
+                        document.getElementById('poseLabel').classList.add('active');
+                    }, 500);
+                }
+
+            } catch (err) {
+                hideLoadingPanel();
+                if (err.name !== 'AbortError') {
+                    console.error('生成失败:', err);
+                    showToast('生成失败，请重试');
+                }
+            }
+        }
+
+        // ─── 生成更多姿势 ───
+        async function generateMorePoses() {
+            startLoadingAnim();
+
+            try {
+                currentController = new AbortController();
+
+                const response = await fetch('/api/generate-pose', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        image: frozenImageData,
+                        variant: poseImages.length + 1
+                    }),
+                    signal: currentController.signal
+                });
+
+                if (!response.ok) throw new Error('生成失败');
+
+                const data = await response.json();
+
+                if (data.poseImage) {
+                    finishLoadingAnim();
+                    setTimeout(() => {
+                        poseImages.push(data.poseImage);
+                        showPose(poseImages.length - 1);
+                        updatePoseDots();
+                    }, 500);
+                }
+
+            } catch (err) {
+                hideLoadingPanel();
+                if (err.name !== 'AbortError') {
+                    console.error('生成更多姿势失败:', err);
+                    showToast('生成失败，请重试');
+                }
+            }
+        }
+
+        // ─── 显示姿势 ───
+        function showPose(index) {
+            if (index < 0 || index >= poseImages.length) return;
+            currentPoseIndex = index;
+
+            const overlay = document.getElementById('poseOverlay');
+            const poseData = poseImages[index];
+
+            processImageInBackground(poseData).then(url => {
+                overlay.src = url;
+                overlay.style.display = 'block';
+                // 重置动画
+                overlay.style.animation = 'none';
+                requestAnimationFrame(() => {
+                    overlay.style.animation = '';
+                });
+            }).catch(() => {
+                const url = poseData.startsWith('data:') ? poseData : 'data:image/png;base64,' + poseData;
+                overlay.src = url;
+                overlay.style.display = 'block';
+            });
+
+            updatePoseDots();
+        }
+
+        // ─── Canvas 处理：去除黑色背景 ───
+        async function processImageInBackground(base64Data) {
+            return new Promise((resolve) => {
+                let dataUrl = base64Data.startsWith('data:') ? base64Data : 'data:image/png;base64,' + base64Data;
+                const img = new Image();
+                img.onload = () => {
+                    const canvas = document.createElement('canvas');
+                    canvas.width = img.naturalWidth || img.width;
+                    canvas.height = img.naturalHeight || img.height;
+                    const ctx = canvas.getContext('2d');
+                    ctx.drawImage(img, 0, 0);
+
+                    const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+                    const d = imageData.data;
+                    for (let i = 0; i < d.length; i += 4) {
+                        const brightness = 0.299 * d[i] + 0.587 * d[i+1] + 0.114 * d[i+2];
+                        if (brightness < 180) {
+                            d[i+3] = 0;
+                        } else {
+                            d[i] = 255; d[i+1] = 255; d[i+2] = 255;
+                            d[i+3] = Math.min(255, Math.round((brightness - 180) / 75 * 255));
+                        }
+                    }
+                    ctx.putImageData(imageData, 0, 0);
+                    resolve(canvas.toDataURL('image/png'));
+                };
+                img.onerror = () => resolve(dataUrl);
+                img.src = dataUrl;
+            });
+        }
+
+        // ─── 更新指示点 ───
+        function updatePoseDots() {
+            const indicator = document.getElementById('poseIndicator');
+            indicator.querySelectorAll('.pose-dot').forEach(d => d.remove());
+
+            const nav = document.getElementById('poseNav');
+            poseImages.forEach((_, i) => {
+                const dot = document.createElement('div');
+                dot.className = 'pose-dot' + (i === currentPoseIndex ? ' active' : '');
+                dot.dataset.index = i;
+                dot.onclick = () => showPose(i);
+                indicator.insertBefore(dot, nav);
+            });
+
+            if (poseImages.length > 1) {
+                nav.classList.add('visible');
+            } else {
+                nav.classList.remove('visible');
+            }
+
+            const prevBtn = nav.querySelector('.prev-btn');
+            const nextBtn = nav.querySelector('.next-btn');
+            if (prevBtn) prevBtn.disabled = currentPoseIndex === 0;
+            if (nextBtn) nextBtn.disabled = currentPoseIndex === poseImages.length - 1;
+        }
+
+        function prevPose() { if (currentPoseIndex > 0) showPose(currentPoseIndex - 1); }
+        function nextPose() { if (currentPoseIndex < poseImages.length - 1) showPose(currentPoseIndex + 1); }
+
+        // ─── 退出姿势模式 ───
+        function unfreezeVideo() {
+            document.getElementById('poseOverlay').style.display = 'none';
+            document.getElementById('poseIndicator').classList.remove('active');
+            document.getElementById('poseLabel').classList.remove('active');
+            poseMode = false;
+            poseImages = [];
+            currentPoseIndex = 0;
+            document.getElementById('normalButtons').classList.remove('hidden');
+            document.getElementById('poseButtons').classList.add('hidden');
+        }
+
+        // ─── 拍照 ───
+        function takePhoto() {
+            const canvas = document.createElement('canvas');
+            const ctx = canvas.getContext('2d');
+            const video = document.getElementById('video');
+            canvas.width = video.videoWidth || 1280;
+            canvas.height = video.videoHeight || 720;
+            ctx.drawImage(video, 0, 0);
+
+            document.getElementById('resultImage').src = canvas.toDataURL('image/jpeg', 0.92);
+            document.getElementById('resultPage').classList.add('active');
+        }
+
+        function retakePhoto() {
+            document.getElementById('resultPage').classList.remove('active');
+        }
+
+        function savePhoto() {
+            const img = document.getElementById('resultImage');
+            const link = document.createElement('a');
+            link.href = img.src;
+            link.download = `BFCamera_${Date.now()}.jpg`;
+            link.click();
+            showToast('已保存到下载文件夹');
+        }
+
+        // ─── 取消加载 ───
+        function cancelLoading() {
+            if (currentController) currentController.abort();
+            hideLoadingPanel();
+        }
+
+        // ─── 返回首页 ───
+        function goHome() {
+            if (stream) stream.getTracks().forEach(t => t.stop());
+            window.location.href = '/';
+        }
+
+        // ─── Toast ───
+        function showToast(msg) {
+            const el = document.getElementById('toast');
+            el.textContent = msg;
+            el.classList.add('active');
+            setTimeout(() => el.classList.remove('active'), 2800);
+        }
+
+        // ─── 初始化 ───
+        document.addEventListener('DOMContentLoaded', initCamera);
+        window.addEventListener('beforeunload', () => {
+            if (stream) stream.getTracks().forEach(t => t.stop());
+        });
+    </script>
+</body>
+</html>

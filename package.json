@@ -1,0 +1,12 @@
+{
+  "name": "bf-camera",
+  "version": "1.0.0",
+  "description": "BF Camera - 拍照姿势建议应用",
+  "scripts": {
+    "dev": "vercel dev",
+    "deploy": "vercel --prod"
+  },
+  "keywords": ["camera", "pose", "photo"],
+  "author": "",
+  "license": "MIT"
+}
